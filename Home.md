@@ -1,1 +1,1 @@
-Welcome to the Pulse_News wiki!
+Добро пожаловать
