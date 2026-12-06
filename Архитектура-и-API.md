@@ -2,11 +2,11 @@
 
 https://drive.google.com/file/d/1lCmgyK0IdYvg4zgg08HIBsXD0f9-L-Fk/view?usp=sharing
 
-<img width="1728" height="1146" alt="2ff61883-26b9-4468-b97f-e8b7e3d01eeb" src="https://github.com/user-attachments/assets/d053021a-8a88-493b-ac61-084cc4d3e14c" />
+<img width="1728" height="500" alt="2ff61883-26b9-4468-b97f-e8b7e3d01eeb" src="https://github.com/user-attachments/assets/d053021a-8a88-493b-ac61-084cc4d3e14c" />
 
 ## 2. СХЕМА БД
 
-<img width="2301" height="1989" alt="0e6caf1d-3c89-4156-802a-8b8f1cb4a035" src="https://github.com/user-attachments/assets/34d54edf-aa06-4c70-a839-3b21eb0e7966" />
+<img width="2301" height="900" alt="0e6caf1d-3c89-4156-802a-8b8f1cb4a035" src="https://github.com/user-attachments/assets/34d54edf-aa06-4c70-a839-3b21eb0e7966" />
 
 https://dbdiagram.io/d/6acb88b227cfb7f1bcd500ac
 
