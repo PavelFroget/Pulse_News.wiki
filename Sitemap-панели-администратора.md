@@ -1,2 +1,3 @@
 
-[Sitemap_v2.drawio](https://github.com/user-attachments/files/36566485/Sitemap_v2.drawio)
+
+<img width="2762" height="1939" alt="Sitemap_v2" src="https://github.com/user-attachments/assets/d085470f-be4b-4c71-adcd-ca571029cdd5" />
