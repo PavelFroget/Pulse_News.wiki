@@ -6,6 +6,8 @@ https://drive.google.com/file/d/1lCmgyK0IdYvg4zgg08HIBsXD0f9-L-Fk/view?usp=shari
 
 ## 2. СХЕМА БД
 
+<img width="3164" height="2215" alt="Untitled (1)" src="https://github.com/user-attachments/assets/19243f80-d909-41a7-80ca-17fc2d459f1c" />
+
 https://dbdiagram.io/d/6acb88b227cfb7f1bcd500ac
 
 # 2.1 Основные таблицы
