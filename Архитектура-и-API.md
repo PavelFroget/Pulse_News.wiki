@@ -156,18 +156,18 @@ https://dbdiagram.io/d/6acb88b227cfb7f1bcd500ac
 7. Квота: 60 запросов в скользящую минуту на пользователя (`enforce_user_rate_limit`), 429 + `Retry-After` при превышении.
 8. Ответ — `NewsFeedResponse` с полями `items`, `total`, `page`, `limit`, `total_pages`, `next_cursor`.
 
-# 6. API-спецификация
+## 6. API-спецификация
 
-**Базовый URL:** `http://localhost:8000/api`
-**Swagger UI:** `http://localhost:8000/api/docs`
-**Схема OpenAPI:** `http://localhost:8000/api/openapi.json`
-**Проверка состояния:** `http://localhost:8000/api/health`
-**Формат:** JSON, кодировка UTF-8.
+**Базовый URL:** `http://localhost:8000/api`  
+**Swagger UI:** `http://localhost:8000/api/docs`  
+**Схема OpenAPI:** `http://localhost:8000/api/openapi.json`  
+**Проверка состояния:** `http://localhost:8000/api/health`  
+**Формат:** JSON, кодировка UTF-8.  
 **Авторизация:** `Authorization: Bearer <access_token>` локально. В облачном образе — `X-PulseNews-Authorization: Bearer <access_token>` (флаг `USE_PULSE_HEADER`). В Swagger — кнопка **Authorize → PulseNewsBearer**.
 
-Формат ошибок: поле `detail`. Для 422 `detail` — список `{loc, type, msg}`; `msg` всегда `"Invalid value"` (детали не раскрываются). Для 429 может присутствовать заголовок `Retry-After` в секундах.
+Формат ошибок: поле `detail`. Для 422 `detail` — список `{loc, type, msg}`; `msg` всегда `"Invalid value"`. Для 429 может присутствовать заголовок `Retry-After` в секундах.
 
-## 6.1 Служебные
+### 6.1. Служебные
 
 | Метод | Путь | Доступ | Описание |
 | --- | --- | --- | --- |
@@ -188,3 +188,395 @@ https://dbdiagram.io/d/6acb88b227cfb7f1bcd500ac
   "categories": 7,
   "tags": 24
 }
+```
+
+### 6.2. Аутентификация (`/api/auth`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| POST | `/register` | публичный | Регистрация, возвращает токены и профиль. Поддерживает `Idempotency-Key` |
+| POST | `/login` | публичный | Вход по email/паролю |
+| POST | `/refresh` | публичный (refresh-токен) | Новый access-токен и ротация refresh-токена |
+| POST | `/logout?all_devices=false` | авторизованный | Отзыв текущей или всех сессий |
+| GET | `/me` | авторизованный | Текущий профиль |
+| POST | `/change-password` | авторизованный | Смена пароля, отзыв всех сессий |
+| POST | `/change-email` | авторизованный | Смена email (с проверкой пароля) |
+| GET | `/sessions` | авторизованный | Активные сессии |
+| DELETE | `/sessions/{id}` | авторизованный | Отозвать сессию |
+| POST | `/password-reset/request` | публичный | Запрос сброса; в `DEMO_MODE` возвращает `reset_token` |
+| POST | `/password-reset/confirm` | публичный | Установка нового пароля по токену |
+| GET | `/rate-limit-status` | публичный | Статистика защиты от перебора паролей |
+
+#### Регистрация
+
+**Запрос:**
+
+```http
+POST /api/auth/register
+Content-Type: application/json
+Idempotency-Key: <uuid>   # необязательно
+```
+
+```json
+{
+  "email": "newuser@example.com",
+  "password": "Secure123!",
+  "consent": true
+}
+```
+
+**Ответ 201:**
+
+```json
+{
+  "access_token": "eyJ...",
+  "token_type": "bearer",
+  "refresh_token": "eyJ...",
+  "user": {
+    "id": 5,
+    "email": "newuser@example.com",
+    "role_id": 2,
+    "role": {"id": 2, "name": "user", "description": "..."},
+    "status": "active",
+    "created_at": "2026-10-26T16:00:00"
+  }
+}
+```
+
+**Ошибки:** 400 — email занят или `consent=false`; 409 — повторное использование `Idempotency-Key` с другим телом; 422 — слабый пароль или некорректный email; 429 — превышены попытки; 503 — роль `user` отсутствует в справочнике.
+
+#### Вход
+
+```http
+POST /api/auth/login
+```
+
+```json
+{
+  "email": "user@pulsenews.local",
+  "password": "Demo123!"
+}
+```
+
+**Ответ:** 200 — токены и профиль; 401 — неверный email/пароль (`WWW-Authenticate: Bearer`); 403 — аккаунт заблокирован; 429 — превышено число неудачных попыток (`Retry-After`).
+
+#### Сброс пароля (демо)
+
+```http
+POST /api/auth/password-reset/request
+```
+
+```json
+{
+  "email": "user@pulsenews.local"
+}
+```
+
+**Ответ в `DEMO_MODE=true`:**
+
+```json
+{
+  "message": "Если аккаунт существует, ссылка для восстановления будет отправлена.",
+  "reset_token": "F8s...",
+  "expires_in_minutes": 15
+}
+```
+
+Подтверждение:
+
+```http
+POST /api/auth/password-reset/confirm
+```
+
+```json
+{
+  "token": "F8s...",
+  "new_password": "NewPass123!"
+}
+```
+
+### 6.3. Новости (`/api/news`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/news` | публичный | Лента с фильтрами и пагинацией |
+| GET | `/news/{id}` | публичный | Карточка новости, инкремент `views_count` и запись в `view_history` (с дедупликацией 30 с) |
+| GET | `/news/{id}/similar` | публичный | Похожие материалы и материалы того же кластера |
+| POST | `/news/{id}/summary` | авторизованный | ИИ-саммари с дневной квотой |
+| GET | `/news/{id}/share` | публичный | Ссылки для соцсетей |
+| POST | `/news` | admin | Ручное создание новости. Поддерживает `Idempotency-Key` |
+
+#### Параметры ленты
+
+| Параметр | Тип | По умолчанию | Описание |
+| --- | --- | --- | --- |
+| `page` | int | 1 | Номер страницы (≥ 1) |
+| `cursor` | int | — | Курсор для перехода на следующую страницу (перекрывает `page`) |
+| `limit` | int | 12 | Размер страницы, 1–50 |
+| `query` | string | — | Поиск по заголовку, тексту, сниппету, до 500 символов |
+| `category_id` | int | — | Категория |
+| `tag_id` | int | — | Тег |
+| `region_id` | int | — | Регион |
+| `language_code` | string | — | ru, en, zh (до 10 символов) |
+| `source_id` | int | — | Источник |
+| `date_from` / `date_to` | ISO datetime | — | Диапазон публикации |
+| `sort_by` | enum | `recent` | `recent`, `popular`, `recommendations` |
+
+**Ответ:**
+
+```json
+{
+  "items": [
+    {
+      "id": 1,
+      "title": "Российские разработчики представили открытую платформу...",
+      "snippet": "Отраслевые эксперты отмечают...",
+      "content": "Полный текст...",
+      "image_url": null,
+      "original_url": "https://pulsenews.example/news/1",
+      "published_at": "2026-10-26T16:00:00",
+      "created_at": "2026-10-26T16:00:01",
+      "views_count": 128,
+      "clickbait_score": 0.0,
+      "is_explicit": false,
+      "language_code": "ru",
+      "cluster_id": null,
+      "canonical_news_id": null,
+      "content_status": "active",
+      "deleted": false,
+      "telegram_metadata": null,
+      "source": {"id": 6, "name": "Код Дурова", "type": "telegram"},
+      "category": {"id": 1, "name": "Технологии", "slug": "technology"},
+      "region": {"id": 4, "name": "Европа", "code": "eu"},
+      "tags": [{"id": 1, "name": "ИИ", "slug": "ai", "is_system": true}],
+      "is_bookmarked": false
+    }
+  ],
+  "total": 111,
+  "page": 1,
+  "limit": 12,
+  "total_pages": 10,
+  "next_cursor": 2
+}
+```
+#### Шаринг
+
+```json
+{
+  "news_id": 1,
+  "title": "...",
+  "url": "http://localhost:5173/news/1",
+  "telegram_url": "https://t.me/share/url?url=...",
+  "vk_url": "https://vk.com/share.php?url=...",
+  "whatsapp_url": "https://api.whatsapp.com/send?text=...",
+  "twitter_url": "https://twitter.com/intent/tweet?url=..."
+}
+```
+
+### 6.4. Справочники
+
+Для `regions`, `languages`, `categories`, `tags` набор операций одинаковый.
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/api/{catalog}` | публичный | Список |
+| GET | `/api/{catalog}/{id}` | публичный | Одна запись |
+| POST | `/api/{catalog}` | admin | Создание |
+| PUT | `/api/{catalog}/{id}` | admin | Обновление |
+| DELETE | `/api/{catalog}/{id}` | admin | Удаление (409, если используется в новостях) |
+
+Пример создания региона:
+
+```http
+POST /api/regions
+Authorization: Bearer <admin_token>
+```
+
+```json
+{
+  "name": "Тестовый регион",
+  "code": "test-region",
+  "description": "Описание"
+}
+```
+
+### 6.5. Источники (`/api/sources`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/sources` | публичный | Список источников |
+| GET | `/sources/{id}` | публичный | Один источник |
+| POST | `/sources` | admin | Создание; требуется `legal_consent_flag=true` |
+| PUT | `/sources/{id}` | admin | Обновление (статус, частота, URL и т. д.) |
+| DELETE | `/sources/{id}?cascade=true` | admin | Удаление. По умолчанию `cascade=true` — удаляются связанные новости. При `cascade=false` и наличии новостей — 409 |
+| POST | `/sources/{id}/parse` | admin | Ручной запуск парсинга источника |
+
+Пример создания:
+
+```http
+POST /api/sources
+Authorization: Bearer <admin_token>
+```
+
+```json
+{
+  "type": "web",
+  "url": "https://example.com/rss",
+  "name": "Example",
+  "parse_frequency": 60,
+  "status": "active",
+  "legal_consent_flag": true,
+  "geo_scope": "Россия",
+  "source_quality_score": 0.8
+}
+```
+
+### 6.6. Закладки (`/api/bookmarks`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/bookmarks` | авторизованный | Список закладок |
+| POST | `/bookmarks` | авторизованный | Добавить `{"news_id": 1}` |
+| DELETE | `/bookmarks/{news_id}` | авторизованный | Удалить |
+| GET | `/bookmarks/export?format=csv\|json` | `premium_access` (роль `admin` или активная подписка) | Экспорт |
+
+**Ошибки:** 401 — гость; 403 — экспорт без активной подписки и без роли `admin`; 409 — лимит 1000 закладок; 201 — идемпотентный ответ `{"message": "Новость уже в закладках", "created": false}` при повторном добавлении.
+
+### 6.7. Профиль (`/api/users`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/users/preferences` | авторизованный | Интересы и скрытые источники |
+| PUT | `/users/preferences` | авторизованный | Обновление интересов (`favorite_tags` ≤ 50, `muted_sources` ≤ 200) |
+| GET | `/users/history?limit=50` | авторизованный | История просмотров (`limit` обрезается до 200) |
+| GET | `/users/saved-filters` | авторизованный | Сохранённые фильтры |
+| POST | `/users/saved-filters` | авторизованный | Создать фильтр (не более 20 на пользователя) |
+| DELETE | `/users/saved-filters/{id}` | авторизованный | Удалить фильтр |
+
+Пример обновления:
+
+```http
+PUT /api/users/preferences
+Authorization: Bearer <token>
+```
+
+```json
+{
+  "favorite_tags": [1, 2, 4],
+  "favorite_categories": [1],
+  "muted_sources": [3],
+  "sensitive_categories_opt_in": false
+}
+```
+
+### 6.8. Администрирование (`/api/admin`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/admin/stats` | admin | Сводная статистика |
+| GET | `/admin/users` | admin | Пользователи |
+| PUT | `/admin/users/{id}` | admin | Роль и статус пользователя |
+| POST | `/admin/parse` | admin | Запуск парсинга всех активных источников |
+| GET | `/admin/sources/health` | admin | Состояние парсеров (признак `is_stale`) |
+
+Пример статистики:
+
+```json
+{
+  "news_total": 120,
+  "news_published_today": 1,
+  "sources_total": 16,
+  "sources_active": 16,
+  "users_total": 3,
+  "categories_total": 7,
+  "tags_total": 24,
+  "bookmarks_total": 14,
+  "views_total": 380586,
+  "last_parse_at": "2026-10-26T16:20:00"
+}
+```
+
+### 6.9. Управление парсерами (`/api/parser`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/parser/status` | admin | Статус парсеров, источники, флаг Telegram |
+| POST | `/parser/toggle-telegram` | admin | Включение/выключение Telegram-парсинга |
+| POST | `/parser/test` | admin | Тестовый разбор произвольного URL (dry-run или сохранение) |
+| POST | `/parser/run-web` | admin | Запуск по всем активным веб-источникам (без Telegram) |
+| POST | `/parser/run-telegram` | admin | Запуск по всем активным Telegram-каналам |
+| POST | `/parser/run-all` | admin | Запуск по всем активным источникам (параметр `include_telegram`) |
+
+### 6.10. Подписки (`/api/subscriptions`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/subscriptions/plans` | публичный | Список тарифов |
+| POST | `/subscriptions` | авторизованный | Оформление подписки. Требует заголовок `Idempotency-Key` |
+| GET | `/subscriptions/me` | авторизованный | Текущая подписка (`allow_missing=true` возвращает `null` вместо 404) |
+| DELETE | `/subscriptions/me` | авторизованный | Отключение автопродления |
+| POST | `/subscriptions/webhook` | публичный (с подписью `X-Payment-Signature`) | Уведомление платёжного имитатора |
+
+**Ошибки:** 400 — недопустимое значение `plan_id`; 402 — платёж отклонён; 409 — активная подписка уже есть или несовпадение суммы/валюты; 422 — неизвестный план или неверный формат уведомления; 503 — тестовые платежи отключены или не задан секрет подписи; 504 — тайм-аут имитатора. В `PAYMENT_MODE=test` и `payment_method_token=pm_pending` возвращается 202 `{"status": "pending", "payment_id": "..."}`.
+
+### 6.11. Реклама (`/api/ads`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/ads/click?billboard_id=...&placement=...&campaign=...` | публичный | 302-редирект на настроенный URL (`AD_REDIRECT_TARGETS`). 400 — лишние/повторяющиеся параметры; 404 — неизвестная вывеска; 422 — невалидный параметр. В лог `pulsenews.ads` пишется `ad_click` (без IP и пользователя) |
+
+### 6.12. ML (`/api/ml`)
+
+| Метод | Путь | Доступ | Описание |
+| --- | --- | --- | --- |
+| GET | `/ml/status` | публичный | Состояние ML-сервиса и Circuit Breaker (`state`, `healthy`, `failure_count`, `total_calls`, `fallback_calls`, `recovery_timeout`) |
+| POST | `/ml/analyze` | публичный | Определить язык, регион, категорию, теги, кликбейт, дату |
+| POST | `/ml/summary` | публичный | Экстрактивное саммари из переданного текста |
+
+Пример запроса:
+
+```http
+POST /api/ml/analyze
+```
+
+```json
+{
+  "title": "Нейросеть установила рекорд",
+  "content": "Искусственный интеллект ..."
+}
+```
+
+Пример ответа:
+
+```json
+{
+  "language": "ru",
+  "region": "Россия",
+  "category": "Технологии",
+  "tags": ["ИИ", "Нейросети"],
+  "clickbait_score": 0.0,
+  "is_explicit": false,
+  "estimated_read_time_min": 2,
+  "published_at": "2026-10-26T16:30:00"
+}
+```
+
+При открытом Circuit Breaker возвращается 200 с fallback-ответом (`model_version="heuristic-mvp-1.0-fallback"`, `is_fallback=true`).
+
+### 6.13. Коды ошибок
+
+| Код | Значение |
+| --- | --- |
+| 200 / 201 / 202 / 204 | Успех; 202 — тестовый платёж ожидает подтверждения вебхука |
+| 302 | Рекламный редирект (`/api/ads/click`) |
+| 400 | Некорректный запрос, нарушение бизнес-правила (дубликат email, отсутствие согласия, нельзя понизить последнего администратора, неверный текущий пароль) |
+| 401 | Нет токена / токен недействителен / сессия отозвана / неверная подпись вебхука |
+| 402 | Платёж отклонён или возвращён |
+| 403 | Недостаточно прав (RBAC) или аккаунт заблокирован |
+| 404 | Сущность не найдена |
+| 409 | Конфликт (лимит закладок, используемая сущность, повторное использование `Idempotency-Key`, несовпадение суммы/валюты вебхука, активная подписка уже есть, нарушение уникальности на уровне БД) |
+| 422 | Ошибка валидации Pydantic или недопустимое значение в схеме запроса |
+| 429 | Превышена квота: частота запросов (60/мин), неудачные попытки входа, дневная квота ИИ-саммари |
+| 500 | Внутренняя ошибка (`Ошибка базы данных`, отсутствует профиль предпочтений) |
+| 503 | База данных временно недоступна, тестовые платежи отключены, регистрация недоступна (нет роли), не настроен секрет вебхука |
+| 504 | Имитатор платежа не ответил вовремя |
