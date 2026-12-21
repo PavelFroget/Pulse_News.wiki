@@ -304,7 +304,6 @@ POST /api/auth/password-reset/confirm
 | GET | `/news/{id}/similar` | публичный | Похожие материалы и материалы того же кластера |
 | POST | `/news/{id}/summary` | авторизованный | ИИ-саммари с дневной квотой |
 | GET | `/news/{id}/share` | публичный | Ссылки для соцсетей |
-| POST | `/news` | admin | Ручное создание новости. Поддерживает `Idempotency-Key` |
 
 #### Параметры ленты
 
