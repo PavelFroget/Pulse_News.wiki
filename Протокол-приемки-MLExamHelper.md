@@ -1,1 +1,0 @@
-https://github.com/Diart435/MLExamHelper.wiki.git
